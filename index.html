@@ -651,46 +651,19 @@ function finishRun(){
 }
 async function showFullscreenAdBetweenRuns(){
   const prefix='[NEON-RACE][Fullscreen]';
-  if(!pkbSdk){
-    console.info(prefix,'skipped: Pikabu SDK is not initialized');
-    return false;
+  if(ysdk?.adv?.showFullscreenAdv){
+    try{
+      if(yPlayer?.setData)await yPlayer.setData({neonRaceProfile:JSON.parse(JSON.stringify(profile))},true);
+      if(audio?.state==='running')await audio.suspend().catch(()=>{});
+      return await new Promise(resolve=>{
+        let settled=false;const done=(shown)=>{if(settled)return;settled=true;if(soundOn&&audio?.state==='suspended')audio.resume().catch(()=>{});resolve(!!shown)};
+        try{ysdk.adv.showFullscreenAdv({callbacks:{onOpen:()=>{if(audio?.state==='running')audio.suspend().catch(()=>{})},onClose:wasShown=>done(wasShown),onError:error=>{console.warn(prefix,'Yandex fullscreen error',error);done(false)}}})}catch(error){console.warn(prefix,'Yandex fullscreen request failed',error);done(false)}
+      });
+    }catch(error){console.warn(prefix,'Yandex fullscreen preparation failed',error);if(soundOn&&audio?.state==='suspended')await audio.resume().catch(()=>{});return false}
   }
-  const ad=pkbSdk.ads?.fullscreen;
-  if(!ad){
-    console.warn(prefix,'SDK does not expose ads.fullscreen');
-    return false;
-  }
-  console.info(prefix,'availability check',{isSupported:ad.isSupported});
-  if(!ad.isSupported){
-    console.info(prefix,'skipped: NOT_SUPPORTED');
-    return false;
-  }
-  try{
-    const canShow=await ad.canShow();
-    console.info(prefix,'canShow() returned',canShow);
-    if(!canShow){
-      console.info(prefix,'skipped: canShow() returned false (cooldown or temporary unavailability)');
-      return false;
-    }
-    // Write the just-finished run to Pikabu storage before opening the ad overlay.
-    if(pkbSdk.storage)await syncPikabuCloud(false);
-    // Gameplay is already stopped by finishRun(); pause Web Audio during the ad.
-    if(audio&&audio.state==='running')await audio.suspend().catch(()=>{});
-    console.info(prefix,'calling show()');
-    const result=await ad.show();
-    console.info(prefix,'show() result',result);
-    if(result?.rendered===true){
-      console.info(prefix,'fullscreen slot was rendered');
-      return true;
-    }
-    console.warn(prefix,'fullscreen slot was not rendered',result?.reason||'UNKNOWN');
-    return false;
-  }catch(error){
-    console.warn(prefix,'fullscreen request failed; continuing to results',error);
-    return false;
-  }finally{
-    if(soundOn&&audio&&audio.state==='suspended')await audio.resume().catch(()=>{});
-  }
+  if(!pkbSdk){console.info(prefix,'skipped: Yandex SDK is not initialized');return false}
+  const ad=pkbSdk.ads?.fullscreen;if(!ad||!ad.isSupported)return false;
+  try{if(!(await ad.canShow()))return false;if(pkbSdk.storage)await syncPikabuCloud(false);if(audio&&audio.state==='running')await audio.suspend().catch(()=>{});const result=await ad.show();return result?.rendered===true}catch(error){console.warn(prefix,'Pikabu fullscreen request failed',error);return false}finally{if(soundOn&&audio&&audio.state==='suspended')await audio.resume().catch(()=>{})}
 }
 function showRunResults(){
   levelUpActive=false;$('levelUpOverlay').classList.add('hidden');
