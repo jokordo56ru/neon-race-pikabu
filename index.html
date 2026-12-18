@@ -103,7 +103,7 @@ const canvas = $('game'), ctx = canvas.getContext('2d');
 const LANGUAGE_KEY = 'neonRaceLanguage';
 function detectLanguage(){
   try{const saved=localStorage.getItem(LANGUAGE_KEY);if(saved==='ru'||saved==='en')return saved}catch(e){}
-  return 'ru'; // Pikabu requires Russian as the first-launch language.
+  return 'ru';
 }
 let currentLanguage=detectLanguage();
 const TRANSLATIONS={
@@ -361,7 +361,7 @@ function saveProgress(cloud=false){
   if(cloud||(pkbSdk&&Date.now()-lastCloudSyncAt>20000))scheduleCloudSave();
 }
 function rewardAdButton(source='menu'){
-  const available=!!(pkbSdk?.ads?.rewarded?.isSupported);
+  const available=!!(ysdk?.adv?.showRewardedVideo||pkbSdk?.ads?.rewarded?.isSupported);
   const label=rewardedAdBusy?'РЕКЛАМА ОТКРЫТА…':available?`СМОТРЕТЬ ВИДЕО · +${REWARDED_AD_CRYSTALS} ✦`:'РЕКЛАМА НЕДОСТУПНА';
   return `<section class="rewardAdCard"><div class="rewardAdCopy"><div class="rewardAdTitle">🎬 Бонус за просмотр рекламы</div><div class="rewardAdText">Посмотри добровольный рекламный ролик и получи ${REWARDED_AD_CRYSTALS} кристаллов. Награда начисляется только после подтверждения просмотра Пикабу.</div><div class="rewardAdMessage" aria-live="polite">${rewardAdMessage|| (available?'Видео по желанию · награду можно получить после просмотра':'Доступно после подключения SDK и монетизации в Консоли')}</div></div><button class="primary rewardAdButton" data-action="reward-ad" data-source="${source}" ${!available||rewardedAdBusy?'disabled':''}>${label}</button></section>`;
 }
@@ -378,26 +378,19 @@ function finishRewardedAd(wasShown=false,error=false){
 }
 async function showRewardedAd(source='menu'){
   if(rewardedAdBusy)return;
+  if(ysdk?.adv?.showRewardedVideo){
+    rewardedAdBusy=true;rewardedAdGranted=false;rewardAdMessage='Подготавливаем рекламное видео…';
+    const wasPlaying=state==='play';let closed=false;
+    if(wasPlaying){pausedByUser=false;pausedByPlatform=false;pauseInterface(true)}
+    stopMusic();if(audio?.state==='running')audio.suspend().catch(()=>{});renderScreen();
+    const finish=(error=false)=>{if(closed)return;closed=true;if(wasPlaying&&state==='paused'&&!platformPaused&&!pausedByUser)resumeInterface(true);finishRewardedAd(rewardedAdGranted,error)};
+    try{ysdk.adv.showRewardedVideo({callbacks:{onOpen:()=>{stopMusic();if(audio?.state==='running')audio.suspend().catch(()=>{})},onRewarded:()=>{if(!rewardedAdGranted){rewardedAdGranted=true;profile.crystals+=REWARDED_AD_CRYSTALS;saveProgress(true);updateWallet();updateHUD()}},onClose:()=>finish(false),onError:e=>{console.warn('Yandex rewarded ad error',e);finish(true)}}})}catch(error){console.warn('Yandex rewarded ad failed',error);finish(true)}
+    return;
+  }
   const ad=pkbSdk?.ads?.rewarded;
   if(!ad||!ad.isSupported){rewardAdMessage='Реклама сейчас недоступна. Попробуй позже.';renderScreen();return}
-  rewardedAdBusy=true;rewardedAdGranted=false;rewardAdMessage='Подготавливаем рекламное видео…';renderScreen();
-  const wasPlaying=state==='play';
-  try{
-    const canShow=await ad.canShow();
-    if(!canShow){finishRewardedAd(false,false);return}
-    if(wasPlaying){pausedByUser=false;pausedByPlatform=false;pauseInterface(true)}
-    stopMusic();if(audio&&audio.state==='running')await audio.suspend().catch(()=>{});
-    const result=await ad.show();
-    if(result?.rendered===true&&result?.reward===true&&!rewardedAdGranted){
-      rewardedAdGranted=true;profile.crystals+=REWARDED_AD_CRYSTALS;saveProgress(true);updateWallet();updateHUD();
-    }
-    if(wasPlaying&&state==='paused'&&!platformPaused&&!pausedByUser)resumeInterface(true);
-    finishRewardedAd(result?.rendered===true,false);
-  }catch(error){
-    console.warn('Pikabu rewarded ad failed',error);
-    if(wasPlaying&&state==='paused'&&!platformPaused&&!pausedByUser)resumeInterface(true);
-    finishRewardedAd(false,true);
-  }
+  rewardedAdBusy=true;rewardedAdGranted=false;rewardAdMessage='Подготавливаем рекламное видео…';renderScreen();const wasPlaying=state==='play';
+  try{const canShow=await ad.canShow();if(!canShow){finishRewardedAd(false,false);return}if(wasPlaying){pausedByUser=false;pausedByPlatform=false;pauseInterface(true)}stopMusic();if(audio&&audio.state==='running')await audio.suspend().catch(()=>{});const result=await ad.show();if(result?.rendered===true&&result?.reward===true&&!rewardedAdGranted){rewardedAdGranted=true;profile.crystals+=REWARDED_AD_CRYSTALS;saveProgress(true);updateWallet();updateHUD()}if(wasPlaying&&state==='paused'&&!platformPaused&&!pausedByUser)resumeInterface(true);finishRewardedAd(result?.rendered===true,false)}catch(error){console.warn('Pikabu rewarded ad failed',error);if(wasPlaying&&state==='paused'&&!platformPaused&&!pausedByUser)resumeInterface(true);finishRewardedAd(false,true)}
 }
 function isPlayerAuthorized(){
   try{if(pkbSdk)return !!pkbSdk.player?.isAuthorized;return !!(yPlayer&&typeof yPlayer.isAuthorized==='function'&&yPlayer.isAuthorized())}catch(e){return false}
@@ -462,40 +455,27 @@ function bindPikabuEvents(){
   }catch(e){console.warn('Pikabu SDK event binding failed',e)}
 }
 async function initSDK(){
-  if(pkbSdkInitialized||!window.PkbSDK)return;
+  if(sdkInitialized)return;
   try{
-    pkbSdk=await window.PkbSDK.init();
-    pkbSdkInitialized=true;pkbPlayer=pkbSdk.player||null;
-    bindPikabuEvents();
-    await mergeCloudProfile();
-    // The menu and the first game frame have already been prepared before this call.
-    pkbSdk.gameStarted();
-    setSaveStatus('Игра подключена к Пикабу Игры.');
-    renderScreen();
-  }catch(e){
-    console.warn('Pikabu Games SDK init failed',e);
-    setSaveStatus('SDK Пикабу недоступен; игра работает с локальным сохранением');
-  }
+    ysdk=await YaGames.init();sdkInitialized=true;
+    try{yPlayer=await ysdk.getPlayer()}catch(e){console.warn('Yandex player initialization failed',e)}
+    bindYandexEvents();await mergeCloudProfile();
+    if(!localStorage.getItem(LANGUAGE_KEY)){const lang=String(ysdk.environment?.i18n?.lang||'ru').toLowerCase();currentLanguage=lang.startsWith('en')?'en':'ru';applyLanguageShell()}
+    ysdk.features?.LoadingAPI?.ready?.();
+    setSaveStatus('Игра подключена к Яндекс Играм. Прогресс синхронизируется с облаком.');renderScreen();
+  }catch(e){console.warn('Yandex Games SDK init failed',e);setSaveStatus('SDK Яндекс Игр недоступен; работает локальное сохранение')}
 }
 function loadSDK(){
-  if(pkbSdkLoadStarted||pkbSdkInitialized)return;
-  if(window.PkbSDK){initSDK();return}
-  const host=location.hostname;
-  const local=location.protocol==='file:'||host==='localhost'||host==='127.0.0.1'||host==='0.0.0.0';
-  if(local){setSaveStatus('Локальный режим: прогресс сохраняется на устройстве; SDK Пикабу включается в тестовом окружении.');return}
-  pkbSdkLoadStarted=true;
-  const script=document.createElement('script');
-  script.src='https://games.pikabu.ru/sdk/sdk.js';
-  script.async=true;
-  script.onload=()=>{
-    if(!window.PkbSDK){setSaveStatus('SDK Пикабу загружен некорректно; доступно локальное сохранение');console.warn('PkbSDK is undefined after script load');return}
-    initSDK();
-  };
-  script.onerror=()=>{setSaveStatus('SDK Пикабу не загрузился; доступно локальное сохранение');console.warn('Could not load Pikabu SDK:',script.src)};
-  document.head.appendChild(script);
+  if(sdkLoadStarted||sdkInitialized)return;
+  if(window.YaGames){initSDK();return}
+  const local=location.protocol==='file:'||location.hostname==='localhost'||location.hostname==='127.0.0.1'||location.hostname==='0.0.0.0';
+  if(local){setSaveStatus('Локальный режим: прогресс сохраняется на устройстве; SDK Яндекс Игр включается на платформе.');return}
+  sdkLoadStarted=true;const script=document.createElement('script');script.src='https://yandex.ru/games/sdk/v2';script.async=true;
+  script.onload=()=>{if(!window.YaGames){setSaveStatus('SDK Яндекс Игр не найден; работает локальное сохранение');return}initSDK()};
+  script.onerror=()=>{setSaveStatus('Не удалось загрузить SDK Яндекс Игр; работает локальное сохранение');console.warn('Could not load Yandex Games SDK')};document.head.appendChild(script);
 }
-function gameplayStart(){/* Pikabu SDK has no GameplayAPI method. */}
-function gameplayStop(){/* Pikabu SDK has no GameplayAPI method. */}
+function gameplayStart(){try{ysdk?.features?.GameplayAPI?.start?.()}catch(e){console.warn('GameplayAPI.start failed',e)}}
+function gameplayStop(){try{ysdk?.features?.GameplayAPI?.stop?.()}catch(e){console.warn('GameplayAPI.stop failed',e)}}
 function pauseInterface(reportGameplay=true){
   state='paused';
   if(reportGameplay)gameplayStop();
@@ -513,9 +493,9 @@ function resumeInterface(reportGameplay=true){
   if(reportGameplay)gameplayStart();
   last=performance.now();
 }
-function handleYandexPause(){/* Not used in the Pikabu build. */}
-function handleYandexResume(){/* Not used in the Pikabu build. */}
-function bindYandexEvents(){/* Not used in the Pikabu build. */}
+function handleYandexPause(){if(state==='play'){pausedByUser=false;pausedByPlatform=true;pauseInterface(true)}stopMusic();if(audio?.state==='running')audio.suspend().catch(()=>{})}
+function handleYandexResume(){if(state==='paused'&&pausedByPlatform){pausedByPlatform=false;platformPaused=false;resumeInterface(true)}}
+function bindYandexEvents(){if(yandexEventsBound||!ysdk?.on)return;yandexEventsBound=true;ysdk.on('game_api_pause',handleYandexPause);ysdk.on('game_api_resume',handleYandexResume)}
 function ensureAudio(){
   if(!soundOn)return false;
   try{
@@ -602,10 +582,10 @@ function formatLeaderboardValue(key,value){
   if(key==='time'){const seconds=Math.floor(n/1000),h=Math.floor(seconds/3600),m=Math.floor((seconds%3600)/60),s=seconds%60;return h?`${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`:`${m}:${String(s).padStart(2,'0')}`}
   return Math.floor(n).toLocaleString(currentLanguage==='en'?'en-US':'ru-RU');
 }
-function renderLeaderboardRows(key){return '<div class="emptyHint">Публичные таблицы рекордов не входят в текущий SDK Пикабу. Личные рекорды сохраняются в профиле и облаке игры.</div>'}
-function renderLeaderboards(){return `<h2 class="sectionTitle">Рекорды пилота</h2><p class="lead">Твои результаты сохраняются в профиле и синхронизируются через облако Пикабу.</p><section class="subCard leaderboardPanel"><div class="leaderboardTitle">Глобальные таблицы</div><div class="emptyHint" style="margin-top:12px">В опубликованной документации SDK Пикабу нет API для пользовательских таблиц лидеров. Если позже понадобится общий рейтинг всех игроков, его можно подключить отдельным серверным сервисом.</div></section>`}
-async function loadLeaderboard(key=activeLeaderboard,force=false){return false}
-function queueBestLeaderboardScores(onlyKeys=null){/* Pikabu SDK does not document a leaderboard API. */}
+function renderLeaderboardRows(key){const rows=leaderboardCache[key]||[];if(!rows.length)return `<div class="emptyHint">${escapeHTML(leaderboardMessage||'Пока нет результатов. Сыграй полёт и установи рекорд!')}</div>`;return `<div class="leaderboardRows">${rows.map((r,i)=>`<div class="leaderboardRow"><span>${i+1}.</span><strong>${escapeHTML(r.name||'Пилот')}</strong><b>${escapeHTML(formatLeaderboardValue(key,r.score))}</b></div>`).join('')}</div>`}
+function renderLeaderboards(){return `<h2 class="sectionTitle">Рекорды пилота</h2><p class="lead">Глобальные рейтинги игроков Яндекс Игр.</p><section class="subCard leaderboardPanel"><div class="leaderboardTitle">Глобальные таблицы</div><div class="buttonRow" style="margin:12px 0"><button class="${activeLeaderboard==='score'?'primary':'secondary'}" data-action="select-leaderboard" data-id="score">Счёт</button><button class="${activeLeaderboard==='time'?'primary':'secondary'}" data-action="select-leaderboard" data-id="time">Время</button><button class="${activeLeaderboard==='bosses'?'primary':'secondary'}" data-action="select-leaderboard" data-id="bosses">Боссы</button></div>${renderLeaderboardRows(activeLeaderboard)}<button class="secondary" data-action="refresh-leaderboard" style="margin-top:12px">ОБНОВИТЬ</button></section>`}
+async function loadLeaderboard(key=activeLeaderboard,force=false){if(!ysdk?.leaderboards||(!force&&leaderboardLastFetch[key]&&Date.now()-leaderboardLastFetch[key]<30000))return;leaderboardLoading=true;try{const data=await ysdk.leaderboards.getEntries(LEADERBOARDS[key].id,{quantityTop:10,includeUser:true,quantityAround:3});leaderboardCache[key]=(data.entries||[]).map(e=>({name:e.player?.publicName||'Пилот',score:e.score,rank:e.rank}));leaderboardMessage='';leaderboardLastFetch[key]=Date.now()}catch(e){console.warn('Yandex leaderboard load failed',key,e);leaderboardMessage='Рейтинг пока недоступен. Проверь настройки таблицы в Консоли Яндекс Игр.'}finally{leaderboardLoading=false;if(activeTab==='leaderboards')renderScreen()}}
+function queueBestLeaderboardScores(onlyKeys=null){if(!ysdk?.leaderboards||!yPlayer?.isAuthorized?.())return;const keys=onlyKeys||Object.keys(LEADERBOARDS);leaderboardSubmitQueue=leaderboardSubmitQueue.then(async()=>{for(const key of keys){const value=key==='score'?profile.stats.best:key==='time'?profile.stats.bestFlightSeconds*1000:profile.stats.bestBosses;if(value>0){try{await ysdk.leaderboards.setScore(LEADERBOARDS[key].id,value);await new Promise(r=>setTimeout(r,1100))}catch(e){console.warn('Yandex leaderboard score failed',key,e)}}}})}
 function recordBossDefeat(){bossesThisRun++;}
 
 function renderHome(){const ship=currentShip(),lv=levelInfo(),pct=lv.into/lv.need*100;return `
@@ -802,8 +782,8 @@ $('screenContent').addEventListener('click',e=>{const tab=e.target.closest('[dat
   if(action==='buy-ship'){const s=SHIPS.find(x=>x.id===id);if(!s||profile.unlockedShips.includes(id)||levelInfo().level<s.level||profile.crystals<s.price)return;profile.crystals-=s.price;profile.unlockedShips.push(id);profile.selectedShip=id;saveProgress(true);playSfx('buy');renderScreen();return}
   if(action==='select-ship'){if(profile.unlockedShips.includes(id)){profile.selectedShip=id;saveProgress(true);renderScreen();playSfx('select')}return}
   if(action==='buy-upgrade'){const u=UPGRADES.find(x=>x.id===id);if(!u)return;const lvl=upgradeLevel(id),cost=nextUpgradeCost(u);if(lvl>=u.max||(levelInfo().level<u.level&&lvl===0)||profile.crystals<cost)return;profile.crystals-=cost;profile.upgrades[id]++;saveProgress(true);playSfx('buy');renderScreen();return}
-  if(action==='sync-cloud'&&pkbSdk?.storage){syncPikabuCloud(true);return}
-  if(action==='authorize-player'){authorizePikabuPlayer();return}
+  if(action==='sync-cloud'){if(yPlayer)scheduleCloudSave();else if(pkbSdk?.storage)syncPikabuCloud(true);return}
+  if(action==='authorize-player'){if(ysdk)authorizeYandexPlayer();else authorizePikabuPlayer();return}
 });
 $('languageSelect').addEventListener('change',e=>{const next=e.target.value==='en'?'en':'ru';if(next===currentLanguage)return;currentLanguage=next;try{localStorage.setItem(LANGUAGE_KEY,currentLanguage)}catch(err){}applyLanguageShell();renderScreen();updateRunStatus()});
 $('pauseBtn').onclick=()=>{if(state==='play')pauseRun()};
@@ -820,14 +800,12 @@ document.addEventListener('visibilitychange',()=>{
   if(document.hidden){
     if(state==='play'){pausedByUser=false;pausedByPlatform=true;pauseInterface(true)}
     stopMusic();if(audio?.state==='running')audio.suspend().catch(()=>{});
-    if(pkbSdk?.storage&&(!pkbLastFlushAt||Date.now()-pkbLastFlushAt>=30000)&&!pkbFlushBusy){syncPikabuCloud(true).catch(e=>console.warn('Pikabu background flush failed',e))}
+    if(yPlayer)scheduleCloudSave();else if(pkbSdk?.storage&&(!pkbLastFlushAt||Date.now()-pkbLastFlushAt>=30000)&&!pkbFlushBusy){syncPikabuCloud(true).catch(e=>console.warn('Pikabu background flush failed',e))}
   }else if(state==='paused'&&pausedByPlatform){pausedByPlatform=false;platformPaused=false;resumeInterface(true)}
 });
 addEventListener('pagehide',()=>{
   saveLocal();
-  if(pkbSdk?.storage){
-    try{pkbSdk.storage.set('neonRaceProfile',JSON.parse(JSON.stringify(profile)));const pending=pkbSdk.storage.flush();if(pending&&typeof pending.catch==='function')pending.catch(e=>console.warn('Pikabu flush on pagehide failed',e))}catch(e){console.warn('Pikabu cloud save on pagehide failed',e)}
-  }
+  if(yPlayer?.setData){try{yPlayer.setData({neonRaceProfile:JSON.parse(JSON.stringify(profile))},true).catch(e=>console.warn('Yandex cloud save on pagehide failed',e))}catch(e){console.warn('Yandex cloud save on pagehide failed',e)}}else if(pkbSdk?.storage){try{pkbSdk.storage.set('neonRaceProfile',JSON.parse(JSON.stringify(profile)));const pending=pkbSdk.storage.flush();if(pending&&typeof pending.catch==='function')pending.catch(e=>console.warn('Pikabu flush on pagehide failed',e))}catch(e){console.warn('Pikabu cloud save on pagehide failed',e)}}
   gameplayStop();
 });
 applyLanguageShell();updateWallet();renderScreen();loadSDK();requestAnimationFrame(frame);
