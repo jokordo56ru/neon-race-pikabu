@@ -1,0 +1,26 @@
+name: Package Yandex Games build
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/package-yandex-build.yml
+  workflow_dispatch:
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: yandex-games
+      - name: Create upload ZIP
+        run: |
+          mkdir -p upload
+          cp index.html upload/index.html
+          cd upload
+          zip -9 ../NEON_RACE_YANDEX_GAMES.zip index.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NEON_RACE_YANDEX_GAMES
+          path: NEON_RACE_YANDEX_GAMES.zip
+          if-no-files-found: error
+          retention-days: 14
