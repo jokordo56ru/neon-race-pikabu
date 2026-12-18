@@ -25,4 +25,4 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-# Rebuild after Yandex SDK integration updates.
+# Rebuild after Yandex SDK integration and advertising callback fixes.
