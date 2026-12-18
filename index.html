@@ -363,7 +363,7 @@ function saveProgress(cloud=false){
 function rewardAdButton(source='menu'){
   const available=!!(ysdk?.adv?.showRewardedVideo||pkbSdk?.ads?.rewarded?.isSupported);
   const label=rewardedAdBusy?'РЕКЛАМА ОТКРЫТА…':available?`СМОТРЕТЬ ВИДЕО · +${REWARDED_AD_CRYSTALS} ✦`:'РЕКЛАМА НЕДОСТУПНА';
-  return `<section class="rewardAdCard"><div class="rewardAdCopy"><div class="rewardAdTitle">🎬 Бонус за просмотр рекламы</div><div class="rewardAdText">Посмотри добровольный рекламный ролик и получи ${REWARDED_AD_CRYSTALS} кристаллов. Награда начисляется только после подтверждения просмотра Пикабу.</div><div class="rewardAdMessage" aria-live="polite">${rewardAdMessage|| (available?'Видео по желанию · награду можно получить после просмотра':'Доступно после подключения SDK и монетизации в Консоли')}</div></div><button class="primary rewardAdButton" data-action="reward-ad" data-source="${source}" ${!available||rewardedAdBusy?'disabled':''}>${label}</button></section>`;
+  return `<section class="rewardAdCard"><div class="rewardAdCopy"><div class="rewardAdTitle">🎬 Бонус за просмотр рекламы</div><div class="rewardAdText">Посмотри добровольный рекламный ролик и получи ${REWARDED_AD_CRYSTALS} кристаллов. Награда начисляется только после подтверждения просмотра рекламного видео.</div><div class="rewardAdMessage" aria-live="polite">${rewardAdMessage|| (available?'Видео по желанию · награду можно получить после просмотра':'Доступно после подключения SDK и монетизации в Консоли')}</div></div><button class="primary rewardAdButton" data-action="reward-ad" data-source="${source}" ${!available||rewardedAdBusy?'disabled':''}>${label}</button></section>`;
 }
 function finishRewardedAd(wasShown=false,error=false){
   if(!rewardedAdBusy)return;
@@ -383,8 +383,8 @@ async function showRewardedAd(source='menu'){
     const wasPlaying=state==='play';let closed=false;
     if(wasPlaying){pausedByUser=false;pausedByPlatform=false;pauseInterface(true)}
     stopMusic();if(audio?.state==='running')audio.suspend().catch(()=>{});renderScreen();
-    const finish=(error=false)=>{if(closed)return;closed=true;if(wasPlaying&&state==='paused'&&!platformPaused&&!pausedByUser)resumeInterface(true);finishRewardedAd(rewardedAdGranted,error)};
-    try{ysdk.adv.showRewardedVideo({callbacks:{onOpen:()=>{stopMusic();if(audio?.state==='running')audio.suspend().catch(()=>{})},onRewarded:()=>{if(!rewardedAdGranted){rewardedAdGranted=true;profile.crystals+=REWARDED_AD_CRYSTALS;saveProgress(true);updateWallet();updateHUD()}},onClose:()=>finish(false),onError:e=>{console.warn('Yandex rewarded ad error',e);finish(true)}}})}catch(error){console.warn('Yandex rewarded ad failed',error);finish(true)}
+    const finish=(error=false,wasShown=false)=>{if(closed)return;closed=true;if(wasPlaying&&state==='paused'&&!platformPaused&&!pausedByUser)resumeInterface(true);finishRewardedAd(wasShown,error)};
+    try{ysdk.adv.showRewardedVideo({callbacks:{onOpen:()=>{stopMusic();if(audio?.state==='running')audio.suspend().catch(()=>{})},onRewarded:()=>{if(!rewardedAdGranted){rewardedAdGranted=true;profile.crystals+=REWARDED_AD_CRYSTALS;saveProgress(true);updateWallet();updateHUD()}},onClose:wasShown=>finish(false,!!wasShown),onError:e=>{console.warn('Yandex rewarded ad error',e);finish(true,false)}}})}catch(error){console.warn('Yandex rewarded ad failed',error);finish(true,false)}
     return;
   }
   const ad=pkbSdk?.ads?.rewarded;
@@ -653,7 +653,7 @@ async function showFullscreenAdBetweenRuns(){
   const prefix='[NEON-RACE][Fullscreen]';
   if(ysdk?.adv?.showFullscreenAdv){
     try{
-      if(yPlayer?.setData)await yPlayer.setData({neonRaceProfile:JSON.parse(JSON.stringify(profile))},true);
+      if(yPlayer?.setData){try{await yPlayer.setData({neonRaceProfile:JSON.parse(JSON.stringify(profile))},true)}catch(saveError){console.warn(prefix,'Yandex cloud save before fullscreen ad failed; continuing with ad request',saveError)}}
       if(audio?.state==='running')await audio.suspend().catch(()=>{});
       return await new Promise(resolve=>{
         let settled=false;const done=(shown)=>{if(settled)return;settled=true;if(soundOn&&audio?.state==='suspended')audio.resume().catch(()=>{});resolve(!!shown)};
