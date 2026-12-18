@@ -24,3 +24,5 @@ jobs:
           path: NEON_RACE_YANDEX_GAMES.zip
           if-no-files-found: error
           retention-days: 14
+
+# Rebuild after Yandex SDK integration updates.
